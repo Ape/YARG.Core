@@ -108,7 +108,6 @@ namespace YARG.Core.Engine.Keys
             if (note.IsStarPower && note.IsStarPowerEnd && note.ParentOrSelf.WasFullyHit())
             {
                 AwardStarPower(note);
-                EngineStats.StarPowerPhrasesHit++;
             }
 
             if (note.ParentOrSelf.WasFullyHit())
@@ -192,8 +191,10 @@ namespace YARG.Core.Engine.Keys
 
         protected override void AddScore(GuitarNote note)
         {
-            AddScore(POINTS_PER_NOTE);
-            EngineStats.NoteScore += POINTS_PER_NOTE;
+            int scoredNotePoints = ApplyAccuracyScore(note, POINTS_PER_NOTE);
+
+            AddScore(scoredNotePoints);
+            EngineStats.NoteScore += scoredNotePoints;
         }
 
         protected sealed override (int baseScore, int noteScore) CalculateChartScores()
@@ -226,6 +227,9 @@ namespace YARG.Core.Engine.Keys
             YargLogger.LogDebug($"[Keys] Base score: {baseScore}, Max Combo: {combo}");
             return ((int) Math.Round(baseScore), (int) Math.Round(noteScore));
         }
+
+        protected override int CalculateMaxScoreWithoutStarPower()
+            => CalculateMaxScoreWithSustains(POINTS_PER_NOTE, _ => true);
 
         // protected override bool IsKeyInTime(GuitarNote note, double frontEnd) => IsKeyInTime(note, (int)note.FiveLaneKeysAction, frontEnd);
 

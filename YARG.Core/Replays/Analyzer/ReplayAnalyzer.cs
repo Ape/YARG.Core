@@ -284,6 +284,7 @@ namespace YARG.Core.Replays.Analyzer
                     Frame = playback.Frame,
                     OriginalStats = originalStats,
                     ResultStats = resultStats,
+                    MaxScoreWithoutStarPower = playback.Engine.MaxScoreWithoutStarPower,
                     StatLog = log,
                 });
             }

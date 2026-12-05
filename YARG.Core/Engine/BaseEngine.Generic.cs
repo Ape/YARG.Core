@@ -72,6 +72,7 @@ namespace YARG.Core.Engine
             StarPowerWhammyTimer = new EngineTimer("Star Power Whammy", engineParameters.StarPowerWhammyBuffer);
 
             EngineStats = new TEngineStats();
+            StarPowerIsAllowed = EngineParameters.StarPowerEnabled;
             Reset();
 
             EngineStats.ScoreMultiplier = 1;
@@ -176,7 +177,9 @@ namespace YARG.Core.Engine
 
             EngineStats.TotalChords = EngineStats.TotalNotes;
 
-            EngineStats.TotalStarPowerPhrases = Chart.Phrases.Count((phrase) => phrase.Type == PhraseType.StarPower);
+            EngineStats.TotalStarPowerPhrases = EngineParameters.StarPowerEnabled
+                ? Chart.Phrases.Count((phrase) => phrase.Type == PhraseType.StarPower)
+                : 0;
 
             // This method should only rely on the `Notes` property (which is assigned above).
             // ReSharper disable once VirtualMemberCallInConstructor
@@ -189,6 +192,7 @@ namespace YARG.Core.Engine
             }
 
             EngineStats.MaxSoloBonusPoints = CalculateTotalSoloBonus();
+            MaxScoreWithoutStarPower = CalculateMaxScoreWithoutStarPower();
 
         }
 
@@ -509,6 +513,8 @@ namespace YARG.Core.Engine
 
         public override void AllowStarPower(bool isAllowed)
         {
+            isAllowed &= EngineParameters.StarPowerEnabled;
+
             if (isAllowed == StarPowerIsAllowed)
             {
                 return;
@@ -1009,6 +1015,39 @@ namespace YARG.Core.Engine
             UpdateStars();
         }
 
+        protected int ApplyAccuracyScore(TNoteType note, int score)
+        {
+            if (!EngineParameters.NoteScoreScalesWithAccuracy)
+            {
+                return score;
+            }
+
+            double hitOffset = CurrentTime - note.Time;
+            double absoluteOffset = Math.Abs(hitOffset);
+            double fullPointRadius = Math.Max(0, EngineParameters.FullPointHitWindow / 2 * EngineParameters.HitWindow.Scale);
+
+            if (absoluteOffset <= fullPointRadius)
+            {
+                return score;
+            }
+
+            double hitWindow = EngineParameters.HitWindow.CalculateHitWindow(GetAverageNoteDistance(note));
+            double barelyHitOffset = hitOffset < 0
+                ? Math.Abs(EngineParameters.HitWindow.GetFrontEnd(hitWindow))
+                : Math.Abs(EngineParameters.HitWindow.GetBackEnd(hitWindow));
+
+            if (barelyHitOffset <= fullPointRadius)
+            {
+                return score;
+            }
+
+            double percent = Math.Clamp((absoluteOffset - fullPointRadius) / (barelyHitOffset - fullPointRadius), 0, 1);
+            double minimumMultiplier = Math.Clamp(EngineParameters.MinimumHitScoreMultiplier, 0, 1);
+            double multiplier = YargMath.LerpD(1, minimumMultiplier, percent);
+
+            return (int) Math.Round(score * multiplier);
+        }
+
         protected virtual void StartSustain(TNoteType note)
         {
             var sustain = new ActiveSustain<TNoteType>(note);
@@ -1090,6 +1129,15 @@ namespace YARG.Core.Engine
 
         protected override void UpdateStarPower()
         {
+            PreviousStarPowerTickPosition = StarPowerTickPosition;
+            StarPowerTickPosition = SyncTrack.QuarterTickToMeasureTick(CurrentTick);
+
+            if (!EngineParameters.StarPowerEnabled)
+            {
+                IsStarPowerInputActive = false;
+                return;
+            }
+
             bool isGainingStarPower = IsStarPowerSustainActive() && StarPowerWhammyTimer.IsActive;
 
             // While Star Power is active, gain, drain and the full-bar cap are applied tick by tick, otherwise
@@ -1150,9 +1198,6 @@ namespace YARG.Core.Engine
                 YargLogger.LogFormatTrace("Gained {0} whammy ticks this update (Total: {1}), {2} sustains active. SP right now: {3}", whammyTicks, EngineStats.StarPowerWhammyTicks, ActiveSustains.Count, BaseStats.StarPowerTickAmount);
             }
 
-            PreviousStarPowerTickPosition = StarPowerTickPosition;
-            StarPowerTickPosition = SyncTrack.QuarterTickToMeasureTick(CurrentTick);
-
             if (BaseStats.IsStarPowerActive)
             {
                 var drain = CalculateStarPowerDrain(StarPowerTickPosition, PreviousStarPowerTickPosition);
@@ -1193,7 +1238,7 @@ namespace YARG.Core.Engine
         private void UpdateActiveStarPowerPerTick()
         {
             uint firstGainTick = Math.Max(LastTick, FirstWhammyTick);
-            uint previousSpTick = StarPowerTickPosition;
+            uint previousSpTick = PreviousStarPowerTickPosition;
             uint totalGain = 0;
             uint totalDrain = 0;
 
@@ -1228,9 +1273,6 @@ namespace YARG.Core.Engine
             BaseStats.TotalStarPowerTicks += totalGain;
             BaseStats.StarPowerWhammyTicks += totalGain;
             BaseStats.TotalStarPowerBarsFilled = (double) BaseStats.TotalStarPowerTicks / TicksPerFullSpBar;
-
-            PreviousStarPowerTickPosition = StarPowerTickPosition;
-            StarPowerTickPosition = SyncTrack.QuarterTickToMeasureTick(CurrentTick);
 
             double spTimeDelta = CurrentTime - StarPowerActivationTime;
             BaseStats.TimeInStarPower = spTimeDelta + BaseTimeInStarPower;
@@ -1292,7 +1334,7 @@ namespace YARG.Core.Engine
 
         protected virtual void StripStarPower(TNoteType? note)
         {
-            if (note is null || !note.IsStarPower)
+            if (!EngineParameters.StarPowerEnabled || note is null || !note.IsStarPower)
             {
                 return;
             }
@@ -1351,7 +1393,13 @@ namespace YARG.Core.Engine
 
         protected void AwardStarPower(TNoteType note)
         {
+            if (!EngineParameters.StarPowerEnabled || !note.IsStarPower)
+            {
+                return;
+            }
+
             GainStarPower(TicksPerQuarterSpBar);
+            EngineStats.StarPowerPhrasesHit++;
 
             OnStarPowerPhraseHit?.Invoke(note);
         }
@@ -1524,6 +1572,106 @@ namespace YARG.Core.Engine
             foreach (var solo in Solos)
             {
                 score += solo.NoteCount * 100;
+            }
+            return score;
+        }
+
+        protected int CalculateMaxScoreWithSustains(int pointsPerNote,
+            Func<TNoteType, bool> separateChordSustains,
+            Func<TNoteType, TNoteType, bool>? endsSustainBeforeNote = null)
+        {
+            int maxScore = 0;
+            int combo = 0;
+            int multiplier = 1;
+            var sustains = new List<(TNoteType Note, uint BaseTick)>();
+
+            void PayFinishedSustains(uint tick, bool includeTick)
+            {
+                for (int i = sustains.Count - 1; i >= 0; i--)
+                {
+                    var sustain = sustains[i];
+                    uint burstTick = sustain.Note.TickLength < SustainBurstThreshold
+                        ? sustain.Note.Tick : sustain.Note.TickEnd - SustainBurstThreshold;
+                    if (burstTick > tick || (!includeTick && burstTick == tick))
+                    {
+                        continue;
+                    }
+
+                    maxScore += multiplier * (int) Math.Ceiling(
+                        (sustain.Note.TickEnd - sustain.BaseTick) / TicksPerSustainPoint);
+                    sustains.RemoveAt(i);
+                }
+            }
+
+            foreach (var note in Notes)
+            {
+                PayFinishedSustains(note.Tick, includeTick: false);
+
+                // Guitar cuts overlapping frets before the new note increases combo.
+                // A sustain already in its burst window still pays out in full.
+                if (endsSustainBeforeNote is not null)
+                {
+                    for (int i = sustains.Count - 1; i >= 0; i--)
+                    {
+                        var sustain = sustains[i];
+                        if (!endsSustainBeforeNote(sustain.Note, note))
+                        {
+                            continue;
+                        }
+
+                        uint burstTick = sustain.Note.TickLength < SustainBurstThreshold
+                            ? sustain.Note.Tick : sustain.Note.TickEnd - SustainBurstThreshold;
+                        uint tick = note.Tick >= burstTick ? sustain.Note.TickEnd : note.Tick;
+                        maxScore += multiplier * (int) Math.Ceiling(
+                            (tick - sustain.BaseTick) / TicksPerSustainPoint);
+                        sustains.RemoveAt(i);
+                    }
+                }
+
+                if (!note.IsBigRockEnding)
+                {
+                    multiplier = GetScoreMultiplierForCombo(++combo);
+                    for (int i = 0; i < sustains.Count; i++)
+                    {
+                        var sustain = sustains[i];
+                        if (note.Tick <= sustain.BaseTick)
+                        {
+                            continue;
+                        }
+
+                        uint tick = Math.Min(note.Tick, sustain.Note.TickEnd);
+                        maxScore += multiplier * (int) Math.Ceiling(
+                            (tick - sustain.BaseTick) / TicksPerSustainPoint);
+                        sustains[i] = (sustain.Note, tick);
+                    }
+
+                    foreach (var child in note.AllNotes)
+                    {
+                        maxScore += multiplier * pointsPerNote;
+                        if (child.TickLength > 0 && (child == note || separateChordSustains(note)))
+                        {
+                            sustains.Add((child, child.Tick));
+                        }
+                    }
+                }
+                PayFinishedSustains(note.Tick, includeTick: true);
+            }
+
+            PayFinishedSustains(uint.MaxValue, includeTick: true);
+            return maxScore + EngineStats.MaxSoloBonusPoints + CalculateTotalCodaBonus();
+        }
+
+        protected virtual int CalculateMaxScoreWithoutStarPower()
+        {
+            return BaseScore + EngineStats.MaxSoloBonusPoints + CalculateTotalCodaBonus();
+        }
+
+        protected int CalculateTotalCodaBonus()
+        {
+            int score = 0;
+            foreach (var coda in Codas)
+            {
+                score += coda.MaxBonusScore;
             }
             return score;
         }
