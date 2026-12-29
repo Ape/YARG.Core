@@ -7,10 +7,32 @@ namespace YARG.Core.Engine.Drums.Engines
 {
     public class YargDrumsEngine : DrumsEngine
     {
+        private readonly bool _ignoreHiHatState;
+
         public YargDrumsEngine(InstrumentDifficulty<DrumNote> chart, SyncTrack syncTrack,
-            DrumsEngineParameters engineParameters, bool isBot, bool isMidiDrumsInput)
+            DrumsEngineParameters engineParameters, bool isBot, bool isMidiDrumsInput, bool ignoreHiHatState = false)
             : base(chart, syncTrack, engineParameters, isBot, isMidiDrumsInput)
         {
+            _ignoreHiHatState = ignoreHiHatState;
+        }
+
+        private InstrumentDifficulty<DrumNote>? _checkedChart;
+        private bool _useHiHats;
+        private bool? _openHit;
+
+        private bool HasHiHats()
+        {
+            if (_checkedChart == Chart) return _useHiHats;
+            _checkedChart = Chart;
+            _useHiHats = false;
+            foreach (var chord in Notes)
+            {
+                foreach (var note in chord.AllNotes)
+                {
+                    if (note.OpenHiHat.HasValue) return _useHiHats = true;
+                }
+            }
+            return false;
         }
 
         protected override void MutateStateWithInput(GameInput gameInput)
@@ -23,7 +45,18 @@ namespace YARG.Core.Engine.Drums.Engines
                 if (IsMidiDrumsInput)
                 {
                     var eliteDrumsAction = gameInput.GetAction<EliteDrumsAction>();
-                    Action = ConvertMidiDrumsInput(eliteDrumsAction, Chart.Instrument);
+                    // The MIDI defaults also send the generic yellow binding for each hat strike.
+                    if (HasHiHats() && eliteDrumsAction == EliteDrumsAction.FourLaneYellowCymbal) return;
+                    if (_useHiHats && eliteDrumsAction is EliteDrumsAction.EliteOpenHiHat
+                        or EliteDrumsAction.EliteSizzleHiHat or EliteDrumsAction.EliteClosedHiHat)
+                    {
+                        _openHit = eliteDrumsAction != EliteDrumsAction.EliteClosedHiHat;
+                        Action = DrumsAction.YellowCymbal;
+                    }
+                    else
+                    {
+                        Action = ConvertMidiDrumsInput(eliteDrumsAction, Chart.Instrument);
+                    }
                     PadHit = Action is null ? null : ConvertInputToPad(EngineParameters.Mode, Action.Value);
                 }
                 else
@@ -143,6 +176,14 @@ namespace YARG.Core.Engine.Drums.Engines
                     // Hit note
                     if (CanNoteBeHit(note))
                     {
+                        if (!_ignoreHiHatState && _openHit.HasValue && note.OpenHiHat.HasValue && _openHit != note.OpenHiHat)
+                        {
+                            MissNote(note);
+                            OnPadHit?.Invoke(Action!.Value, false, false, false, note.Type, HitVelocity.GetValueOrDefault());
+                            ResetPadState();
+                            return;
+                        }
+
                         bool awardVelocityBonus = ApplyVelocity(note);
 
                         // TODO - Deadly Dynamics modifier check on awardVelocityBonus
@@ -227,6 +268,7 @@ namespace YARG.Core.Engine.Drums.Engines
             Action = null;
             PadHit = null;
             HitVelocity = null;
+            _openHit = null;
         }
 
         private bool AutohitNoteFromKickLane(DrumNote note)

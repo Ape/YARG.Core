@@ -36,7 +36,7 @@ namespace YARG.Core.Song.Cache
         /// if multiple cache version changes happen in a single day).
         /// </summary>
         /// <remarks>Change whenever the song cache needs to be cleared and regenerated, e.g. when the new data is added to the cache.</remarks>
-        private const int CACHE_VERSION = 26_12_22_01;
+        private const int CACHE_VERSION = 26_12_29_01;
 
         public static ScanProgressTracker Progress => _progress;
         private static ScanProgressTracker _progress;
@@ -91,7 +91,7 @@ namespace YARG.Core.Song.Cache
         {
             try
             {
-                using var cacheFile = LoadCacheToMemory(cacheLocation, fullDirectoryPlaylists);
+                using var cacheFile = handler.LoadCacheToMemory(cacheLocation, fullDirectoryPlaylists);
                 if (cacheFile != null)
                 {
                     _progress.Stage = ScanStage.LoadingCache;
@@ -132,7 +132,7 @@ namespace YARG.Core.Song.Cache
             {
                 try
                 {
-                    using var cacheFile = LoadCacheToMemory(cacheLocation, fullDirectoryPlaylists);
+                    using var cacheFile = handler.LoadCacheToMemory(cacheLocation, fullDirectoryPlaylists);
                     if (cacheFile != null)
                     {
                         _progress.Stage = ScanStage.LoadingCache;
@@ -206,9 +206,27 @@ namespace YARG.Core.Song.Cache
 
         #region Common
 
+        private readonly List<UpgradeSource> _sources;
+        private readonly Dictionary<string, (DTAEntry Metadata, PackageUpgrade Midi)> _packageUpgrades = new();
+        private readonly string _packageStamp;
+
         private CacheHandler(List<string> baseDirectories)
         {
             _progress = default;
+
+            _sources = new List<UpgradeSource>(UpgradeSource.Discover(baseDirectories));
+            var stamp = new System.Text.StringBuilder();
+            foreach (var source in _sources)
+            {
+                var index = source.Index;
+                stamp.Append(index.Path.Length).Append('/').Append(index.Path).Append(index.Package.ManifestHash);
+                foreach (var node in source.Nodes)
+                {
+                    if (index.Package.TryGetAsset(node.Key + RBProUpgrade.UPGRADES_MIDI_EXT, out var asset))
+                        _packageUpgrades.TryAdd(node.Key, (node.Value, new PackageUpgrade(index.Path, asset.Path, asset.Sha256)));
+                }
+            }
+            _packageStamp = Supplements.SupplementPackage.Hash(System.Text.Encoding.UTF8.GetBytes(stamp.ToString()));
 
             iniGroups = new(baseDirectories.Count);
             foreach (string dir in baseDirectories)
@@ -315,6 +333,12 @@ namespace YARG.Core.Song.Cache
 
                         mods.Upgrade = node.Upgrade;
                         mods.UpgradeDTA = DTAEntry.Create(name, node.Container);
+                    }
+                    // An explicit package supersedes an older loose copy of the same node.
+                    if (_packageUpgrades.TryGetValue(name, out var packaged))
+                    {
+                        mods.Upgrade = packaged.Midi;
+                        mods.UpgradeDTA = packaged.Metadata;
                     }
                     mods.Processed = true;
                 }
@@ -510,6 +534,7 @@ namespace YARG.Core.Song.Cache
         /// </summary>
         public void Dispose()
         {
+            foreach (var source in _sources) source.Dispose();
             foreach (var group in updateGroups)
             {
                 group.Dispose();
@@ -1068,7 +1093,7 @@ namespace YARG.Core.Song.Cache
         {
             try
             {
-                var entry = UnpackedIniEntry.ProcessNewEntry(collection.Directory, chart, format, ini, defaultPlaylist, collection, ultraStarChart, duetChart);
+                var entry = UnpackedIniEntry.ProcessNewEntry(collection.Directory, chart, format, ini, defaultPlaylist, collection, ultraStarChart, duetChart, _sources);
                 if (entry)
                 {
                     AddEntry(entry.Value);
@@ -1168,7 +1193,7 @@ namespace YARG.Core.Song.Cache
         /// <param name="cacheLocation">File location for the cache</param>
         /// <param name="fullDirectoryPlaylists">Toggle for the display style of directory-based playlists</param>
         /// <returns>A FixedArray instance pointing to a buffer of the cache file's data, or <see cref="FixedArray&lt;&gt;"/>.Null if invalid</returns>
-        private static FixedArray<byte>? LoadCacheToMemory(string cacheLocation, bool fullDirectoryPlaylists)
+        private FixedArray<byte>? LoadCacheToMemory(string cacheLocation, bool fullDirectoryPlaylists)
         {
             FileInfo info = new(cacheLocation);
             if (!info.Exists || info.Length < MIN_CACHEFILESIZE)
@@ -1189,6 +1214,7 @@ namespace YARG.Core.Song.Cache
                 YargLogger.LogDebug($"FullDirectoryFlag flipped");
                 return null;
             }
+            if (stream.ReadString() != _packageStamp) return null;
             return FixedArray.ReadRemainder(stream);
         }
 
@@ -1202,6 +1228,7 @@ namespace YARG.Core.Song.Cache
 
             filestream.Write(CACHE_VERSION, Endianness.Little);
             filestream.Write(fullDirectoryPlaylists);
+            filestream.Write(_packageStamp);
 
             Dictionary<SongEntry, CacheWriteIndices> nodes = new();
             SongEntrySorting.WriteCategoriesToCache(filestream, cache, nodes);
@@ -1746,10 +1773,11 @@ namespace YARG.Core.Song.Cache
                         _ => throw new InvalidOperationException($"Invalid CON entry type {type} in cache!")
                     };
 
-                    if (cacheCONModifications.TryGetValue(name, out var mods))
-                    {
+                    cacheCONModifications.TryGetValue(name, out var mods);
+                    if (_packageUpgrades.TryGetValue(name, out var packaged))
+                        entry.UpdateInfo(mods?.UpdateDirectoryAndDtaLastWrite, mods?.UpdateMidi, packaged.Midi);
+                    else if (mods != null)
                         entry.UpdateInfo(mods.UpdateDirectoryAndDtaLastWrite, mods.UpdateMidi, mods.Upgrade);
-                    }
                     AddEntry(entry);
                 });
             }

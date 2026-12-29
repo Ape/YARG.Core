@@ -61,11 +61,15 @@ namespace YARG.Core.Chart
 
         private void FixDrumPhraseEnds()
         {
-            foreach (var drumTrack in new List<InstrumentTrack<DrumNote>> { ProDrums, FiveLaneDrums, FourLaneDrums })
-            {
-                FixDrumPhraseEnds(drumTrack, n => n.IsSoloEnd, NoteFlags.SoloEnd);
-                FixDrumPhraseEnds(drumTrack, n => n.IsStarPowerEnd, NoteFlags.StarPowerEnd);
-            }
+            FixDrumPhraseEnds(ProDrums);
+            FixDrumPhraseEnds(FiveLaneDrums);
+            FixDrumPhraseEnds(FourLaneDrums);
+        }
+
+        private static void FixDrumPhraseEnds(InstrumentTrack<DrumNote> drumTrack)
+        {
+            FixDrumPhraseEnds(drumTrack, n => n.IsSoloEnd, NoteFlags.SoloEnd);
+            FixDrumPhraseEnds(drumTrack, n => n.IsStarPowerEnd, NoteFlags.StarPowerEnd);
         }
 
         private static void FixDrumPhraseEnds(InstrumentTrack<DrumNote> drumTrack, Predicate<DrumNote> isPhraseEnd,
@@ -114,13 +118,13 @@ namespace YARG.Core.Chart
             }
         }
 
-        private void CreateDrumActivationPhrases()
+        private void CreateDrumActivationPhrases(params InstrumentTrack<DrumNote>[] tracks)
         {
             var newActivationPhrases = new List<Phrase>();
             bool chartNeedsActivationPhrases = true;
             bool chartWasParsed = false;
 
-            foreach (var drumTrack in new List<InstrumentTrack<DrumNote>> { ProDrums, FiveLaneDrums, FourLaneDrums })
+            foreach (var drumTrack in tracks)
             {
                 var allPossibleDifficulties = Enum.GetValues(typeof(Difficulty));
 

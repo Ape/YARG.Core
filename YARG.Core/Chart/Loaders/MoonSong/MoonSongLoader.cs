@@ -255,6 +255,15 @@ namespace YARG.Core.Chart
                     MoonPhrase.Type.ProKeys_RangeShift4 => PhraseType.ProKeys_RangeShift4,
                     MoonPhrase.Type.ProKeys_RangeShift5 => PhraseType.ProKeys_RangeShift5,
 
+                    MoonPhrase.Type.EliteDrums_SnareLane => PhraseType.EliteDrums_SnareLane,
+                    MoonPhrase.Type.EliteDrums_HiHatLane => PhraseType.EliteDrums_HiHatLane,
+                    MoonPhrase.Type.EliteDrums_LeftCrashLane => PhraseType.EliteDrums_LeftCrashLane,
+                    MoonPhrase.Type.EliteDrums_Tom1Lane => PhraseType.EliteDrums_Tom1Lane,
+                    MoonPhrase.Type.EliteDrums_Tom2Lane => PhraseType.EliteDrums_Tom2Lane,
+                    MoonPhrase.Type.EliteDrums_Tom3Lane => PhraseType.EliteDrums_Tom3Lane,
+                    MoonPhrase.Type.EliteDrums_RideLane => PhraseType.EliteDrums_RideLane,
+                    MoonPhrase.Type.EliteDrums_RightCrashLane => PhraseType.EliteDrums_RightCrashLane,
+                    MoonPhrase.Type.EliteDrums_KickLane => PhraseType.EliteDrums_KickLane,
                     MoonPhrase.Type.EliteDrums_DiscoFlip => PhraseType.EliteDrums_DiscoFlip,
 
                     _ => null

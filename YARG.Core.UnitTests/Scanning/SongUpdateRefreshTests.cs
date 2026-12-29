@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using YARG.Core.Song.Supplements;
 using Melanchall.DryWetMidi.Common;
 using Melanchall.DryWetMidi.Core;
 using NUnit.Framework;
@@ -64,6 +66,69 @@ public sealed class SongUpdateRefreshTests
             Assert.That(secondRefresh, Is.EquivalentTo(expected));
             Assert.That(fromCache, Is.EquivalentTo(expected));
         }
+    }
+
+    [Test]
+    public void PackagedUpgradeFollowsConNodeAcrossRefreshReplacementAndRemoval()
+    {
+        SongEntry Scan(bool quick)
+        {
+            var cache = CacheHandler.RunScan(quick, CachePath, Path.Combine(_root, "badsongs.txt"),
+                false, new() { _library });
+            return cache.Entries.Values.SelectMany(entries => entries).Single(e => e.Name.ToString() == "Base Second");
+        }
+
+        var original = Scan(false).Hash;
+        var folder = Directory.CreateDirectory(Path.Combine(_library, "elite_drums"));
+        var path = Path.Combine(folder.FullName, "external.yargup");
+        var main = File.ReadAllBytes(Path.Combine(_library, "songs", "second", "second.mid"));
+        foreach (byte pitch in new byte[] { 76, 75 })
+        {
+            var midi = new MidiFile(new TrackChunk(), new TrackChunk(
+                new SequenceTrackNameEvent("PART ELITE_DRUMS"),
+                new NoteOnEvent((SevenBitNumber) pitch, (SevenBitNumber) 100) { DeltaTime = 480 },
+                new NoteOffEvent((SevenBitNumber) pitch, (SevenBitNumber) 0) { DeltaTime = 120 }))
+            {
+                TimeDivision = new TicksPerQuarterNoteTimeDivision(480)
+            };
+            using var output = new MemoryStream();
+            midi.Write(output);
+            var bytes = output.ToArray();
+            WriteUpgrade(path, bytes);
+            var expected = HashWrapper.Hash(main.Concat(bytes).ToArray());
+            foreach (bool quick in new[] { true, false, true })
+            {
+                var entry = Scan(quick);
+                Assert.That(entry.Hash, Is.EqualTo(expected));
+                Assert.That(entry.LoadChart()!.EliteDrums.IsEmpty, Is.False);
+            }
+        }
+
+        File.Delete(path);
+        Assert.That(Scan(true).Hash, Is.EqualTo(original));
+    }
+
+    private static void WriteUpgrade(string path, byte[] midi)
+    {
+        byte[] dta = System.Text.Encoding.UTF8.GetBytes("(second (elite_drums_author \"Test\"))\n");
+        string digest = SupplementPackage.Hash(midi);
+        var manifest = new
+        {
+            Format = "YARG supplementary source", Version = 1, Kind = "upgrades",
+            DtaPath = "upgrades.dta", DtaSha256 = SupplementPackage.Hash(dta), DtaLength = dta.Length,
+            Definitions = new[] { "second" },
+            Assets = new[] { new { Path = "second_plus.mid", Sha256 = digest, Length = midi.Length } }
+        };
+        using var file = File.Create(path);
+        using var zip = new ZipArchive(file, ZipArchiveMode.Create);
+        void Add(string name, byte[] data)
+        {
+            using var stream = zip.CreateEntry(name).Open();
+            stream.Write(data, 0, data.Length);
+        }
+        Add("manifest.json", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(manifest));
+        Add("sources/original.dta", dta);
+        Add("blobs/sha256/" + digest, midi);
     }
 
     private string[] ScanNames(bool quick)

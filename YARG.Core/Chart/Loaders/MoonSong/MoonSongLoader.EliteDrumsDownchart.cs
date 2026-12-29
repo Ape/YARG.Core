@@ -1,6 +1,7 @@
 ﻿using MoonscraperChartEditor.Song;
 using System;
 using System.Collections.Generic;
+using YARG.Core.Parsing;
 using static YARG.Core.Chart.EliteDrumNote;
 
 namespace YARG.Core.Chart
@@ -9,7 +10,84 @@ namespace YARG.Core.Chart
     {
         private Dictionary<Difficulty, MoonChart>? _downCharts = null;
 
-        private List<MoonText> _downchartTextEvents = new();
+        // Keep a separate playable track so a Pro player and an Elite player can
+        // use different charts for the same song. Only Elite owns hat articulation.
+        public InstrumentTrack<DrumNote> LoadEliteProDrums(InstrumentTrack<EliteDrumNote> elite)
+        {
+            var track = new InstrumentTrack<DrumNote>(Instrument.ProDrums);
+            for (var difficulty = Difficulty.Easy; difficulty <= Difficulty.ExpertPlus; difficulty++)
+            {
+                if (!elite.TryGetDifficulty(difficulty, out var source) || source.Notes.Count == 0) continue;
+
+                bool hasHandLanes = source.Phrases.Exists(p => GetHandLanePad(p.Type) != null);
+                var origins = new Dictionary<MoonNote, EliteDrumNote>();
+                var members = new Dictionary<DrumNote, EliteDrumPad>();
+                var chart = DownchartEliteDrumsDifficulty(elite, difficulty, origins);
+                if (chart.notes.Count == 0) continue;
+
+                _currentInstrument = Instrument.ProDrums;
+                _currentDifficulty = difficulty;
+                _mixSetting = DrumsMixSetting.None;
+                var notes = GetNotes<DrumNote>(chart, difficulty, CreateNote, HandleTextEvent);
+                var result = new InstrumentDifficulty<DrumNote>(Instrument.ProDrums, difficulty,
+                    notes, GetPhrases(chart), GetTextEvents(chart));
+                DrumsFinalPass(result);
+                if (hasHandLanes) ApplyEliteHandLanes(source, notes, members);
+                track.AddDifficulty(difficulty, result);
+
+                DrumNote CreateNote(MoonNote moon, Dictionary<MoonPhrase.Type, MoonPhrase> phrases, List<DrumNote> previous)
+                {
+                    var note = CreateFourLaneDrumNote(moon, phrases, MoonNoteToFourLane(moon));
+                    if (origins.TryGetValue(moon, out var origin))
+                    {
+                        if (origin.Pad == (int) EliteDrumPad.HiHat && !origin.IsIndifferent)
+                            note.OpenHiHat = origin.IsOpen;
+                        if (hasHandLanes) members.Add(note, (EliteDrumPad) origin.Pad);
+                    }
+                    return note;
+                }
+            }
+            return track;
+        }
+
+        private static EliteDrumPad? GetHandLanePad(PhraseType type) => type switch
+        {
+            PhraseType.EliteDrums_SnareLane => EliteDrumPad.Snare,
+            PhraseType.EliteDrums_HiHatLane => EliteDrumPad.HiHat,
+            PhraseType.EliteDrums_LeftCrashLane => EliteDrumPad.LeftCrash,
+            PhraseType.EliteDrums_Tom1Lane => EliteDrumPad.Tom1,
+            PhraseType.EliteDrums_Tom2Lane => EliteDrumPad.Tom2,
+            PhraseType.EliteDrums_Tom3Lane => EliteDrumPad.Tom3,
+            PhraseType.EliteDrums_RideLane => EliteDrumPad.Ride,
+            PhraseType.EliteDrums_RightCrashLane => EliteDrumPad.RightCrash,
+            _ => null
+        };
+
+        // A crash, ride and tom can share a color after conversion. Only surviving
+        // gems from the authored pad belong to its roll, even when lanes overlap.
+        private static void ApplyEliteHandLanes(InstrumentDifficulty<EliteDrumNote> source, List<DrumNote> notes,
+            Dictionary<DrumNote, EliteDrumPad> members)
+        {
+            int start = 0;
+            var hits = new List<DrumNote>();
+            foreach (var phrase in source.Phrases)
+            {
+                if (GetHandLanePad(phrase.Type) is not { } pad) continue;
+                while (start < notes.Count && notes[start].Tick < phrase.Tick) start++;
+
+                hits.Clear();
+                for (int i = start; i < notes.Count && notes[i].Tick < phrase.TickEnd; i++)
+                {
+                    foreach (var note in notes[i].AllNotes)
+                        if (members.TryGetValue(note, out var member) && member == pad) hits.Add(note);
+                }
+
+                if (hits.Count < 3) continue;
+                foreach (var note in hits) note.ActivateFlag(NoteFlags.Tremolo);
+                hits[0].ActivateFlag(NoteFlags.LaneStart);
+                hits[^1].ActivateFlag(NoteFlags.LaneEnd);
+            }
+        }
 
         private Dictionary<Difficulty, MoonChart>? DownchartEliteDrumsTrack(InstrumentTrack<EliteDrumNote> eliteDrumsTrack)
         {
@@ -22,26 +100,14 @@ namespace YARG.Core.Chart
                 {  Difficulty.ExpertPlus, DownchartEliteDrumsDifficulty(eliteDrumsTrack, Difficulty.ExpertPlus) },
             };
 
-            var atLeastOneDownchartHasAtLeastOneNote = false;
-            foreach (var downchart in downcharts)
-            {
-                if (downchart.Value.notes.Count == 0)
-                {
-                    continue;
-                }
+            foreach (var chart in downcharts.Values)
+                if (chart.notes.Count > 0) return downcharts;
 
-                atLeastOneDownchartHasAtLeastOneNote = true;
-
-                foreach (var textEvent in _downchartTextEvents)
-                {
-                    downchart.Value.Insert(textEvent);
-                }
-            }
-
-            return atLeastOneDownchartHasAtLeastOneNote ? downcharts : null;
+            return null;
         }
 
-        private MoonChart DownchartEliteDrumsDifficulty(InstrumentTrack<EliteDrumNote> eliteDrumsTrack, Difficulty difficulty)
+        private MoonChart DownchartEliteDrumsDifficulty(InstrumentTrack<EliteDrumNote> eliteDrumsTrack, Difficulty difficulty,
+            Dictionary<MoonNote, EliteDrumNote>? origins = null)
         {
             MoonChart moonChart = new(MoonChart.GameMode.Drums);
 
@@ -51,14 +117,14 @@ namespace YARG.Core.Chart
             List<DownchartChord> unresolvedChords = new();
             foreach (var eliteDrumNote in eliteDrumsDifficulty.Notes)
             {
-                var chord = DownchartEliteDrumsChord(eliteDrumNote, eliteDrumsDifficulty.Phrases);
+                var chord = DownchartEliteDrumsChord(eliteDrumNote, eliteDrumsDifficulty.Phrases, origins);
                 if (chord is not null)
                 {
                     unresolvedChords.Add(chord.Value);
                 }
             }
 
-            var notes = ResolveDownchartCollisions(unresolvedChords);
+            var notes = ResolveDownchartCollisions(unresolvedChords, separateCymbals: origins != null);
 
             for (var i = 0; i < notes.Count; i++)
             {
@@ -69,7 +135,10 @@ namespace YARG.Core.Chart
                     notes[i - 1].next = note;
                 }
 
-                moonChart.Add(note);
+                // MoonChart.Add deduplicates by color, ignoring the cymbal flag.
+                // These notes are already ordered and their collisions are resolved.
+                if (origins != null) moonChart.notes.Add(note);
+                else moonChart.Add(note);
             }
             
             var (discoOnText, discoOffText) = GetDiscoFlipEventText(difficulty);
@@ -95,8 +164,20 @@ namespace YARG.Core.Chart
                     case PhraseType.VersusPlayer2:
                         phrases.Add(new(phrase.Tick, phrase.TickLength, MoonPhrase.Type.Versus_Player2));
                         break;
+                    case PhraseType.EliteDrums_KickLane:
+                        phrases.Add(new(phrase.Tick, phrase.TickLength, MoonPhrase.Type.ProDrums_KickLane));
+                        break;
+                    case PhraseType.TremoloLane:
+                        phrases.Add(new(phrase.Tick, phrase.TickLength, MoonPhrase.Type.TremoloLane));
+                        break;
+                    case PhraseType.TrillLane:
+                        phrases.Add(new(phrase.Tick, phrase.TickLength, MoonPhrase.Type.TrillLane));
+                        break;
                     case PhraseType.BigRockEnding:
-                        // TODO
+                        phrases.Add(new(phrase.Tick, phrase.TickLength, MoonPhrase.Type.BigRockEnding));
+                        break;
+                    case PhraseType.Coda:
+                        phrases.Add(new(phrase.Tick, phrase.TickLength, MoonPhrase.Type.Coda));
                         break;
                     case PhraseType.Solo:
                         phrases.Add(new(phrase.Tick, phrase.TickLength, MoonPhrase.Type.Solo));
@@ -122,7 +203,7 @@ namespace YARG.Core.Chart
 
             foreach (var textEvent in textEvents)
             {
-                _downchartTextEvents.Add(textEvent);
+                moonChart.Insert(textEvent);
             }
 
             return moonChart;
@@ -142,7 +223,8 @@ namespace YARG.Core.Chart
             return ($"mix {diffNum} drums0d", $"mix {diffNum} drums0");
         }
 
-        private static DownchartChord? DownchartEliteDrumsChord(EliteDrumNote eliteDrumChord, List<Phrase> phrases)
+        private static DownchartChord? DownchartEliteDrumsChord(EliteDrumNote eliteDrumChord, List<Phrase> phrases,
+            Dictionary<MoonNote, EliteDrumNote>? origins)
         {
             MoonNote? kick = null;
             DownchartNote? firstHandGem = null;
@@ -167,9 +249,12 @@ namespace YARG.Core.Chart
 
             foreach (var eliteDrumNote in eliteDrumChord.AllNotes)
             {
+                // Elite pedal events drive the visual timeline only, including forced pedals.
+                if (origins != null && eliteDrumNote.Pad == (int) EliteDrumPad.HatPedal) continue;
                 var downchartedNotes = DownchartIndividualEliteDrumsNote(eliteDrumNote, chordIsInDiscoFlip);
                 foreach (var downchartedNote in downchartedNotes)
                 {
+                    origins?.Add(downchartedNote.MoonNote, eliteDrumNote);
                     if (downchartedNote.MoonNote.drumPad == MoonNote.DrumPad.Kick)
                     {
                         kick = downchartedNote.MoonNote;
@@ -208,7 +293,7 @@ namespace YARG.Core.Chart
                 EliteDrumPad.Kick =>        (                                          MoonNote.DrumPad.Kick,      eliteDrumNote.IsDoubleKick ? MoonNote.Flags.InstrumentPlus : MoonNote.Flags.None),
                 EliteDrumPad.Snare =>       (GetDrumPadForChannelFlag(eliteDrumNote,   MoonNote.DrumPad.Red),      MoonNote.Flags.None),
                 EliteDrumPad.HiHat =>       (GetDrumPadForChannelFlag(eliteDrumNote,   MoonNote.DrumPad.Yellow),   MoonNote.Flags.ProDrums_Cymbal),
-                EliteDrumPad.LeftCrash =>   (GetDrumPadForChannelFlag(eliteDrumNote,   MoonNote.DrumPad.Blue),     MoonNote.Flags.ProDrums_Cymbal),
+                EliteDrumPad.LeftCrash =>   (GetDrumPadForChannelFlag(eliteDrumNote,   MoonNote.DrumPad.Green),    MoonNote.Flags.ProDrums_Cymbal),
                 EliteDrumPad.Tom1 =>        (GetDrumPadForChannelFlag(eliteDrumNote,   MoonNote.DrumPad.Yellow),   MoonNote.Flags.None),
                 EliteDrumPad.Tom2 =>        (GetDrumPadForChannelFlag(eliteDrumNote,   MoonNote.DrumPad.Blue),     MoonNote.Flags.None),
                 EliteDrumPad.Tom3 =>        (GetDrumPadForChannelFlag(eliteDrumNote,   MoonNote.DrumPad.Green),    MoonNote.Flags.None),
@@ -284,13 +369,13 @@ namespace YARG.Core.Chart
 
             return notes;
         }
-        private List<MoonNote> ResolveDownchartCollisions(List<DownchartChord> unresolvedChords)
+        private List<MoonNote> ResolveDownchartCollisions(List<DownchartChord> unresolvedChords, bool separateCymbals)
         {
             List<MoonNote> notes = new();
 
             foreach (var unresolvedChord in unresolvedChords)
             {
-                foreach (var note in ResolveDownchartCollision(unresolvedChord))
+                foreach (var note in ResolveDownchartCollision(unresolvedChord, separateCymbals))
                 {
                     notes.Add(note);
                 }
@@ -299,7 +384,7 @@ namespace YARG.Core.Chart
             return notes;
         }
 
-        private List<MoonNote> ResolveDownchartCollision(DownchartChord downchartChord)
+        private List<MoonNote> ResolveDownchartCollision(DownchartChord downchartChord, bool separateCymbals)
         {
             List<MoonNote> notes = new();
 
@@ -323,28 +408,9 @@ namespace YARG.Core.Chart
             var secondHandGem = downchartChord.SecondHandGem!.Value;
 
 
-            if (firstHandGem.MoonNote.drumPad != secondHandGem.MoonNote.drumPad)
+            // Both crashes default to green. The cymbal collision rule puts the left one on blue.
+            if (firstHandGem.MoonNote.drumPad == secondHandGem.MoonNote.drumPad)
             {
-                // Two hand gems, but no collision
-
-                // Special case: Unforced LCrash + Unforced RCrash resolves to YG instead of BG
-                if (firstHandGem.Origin.ChannelFlag is EliteDrumsChannelFlag.None && secondHandGem.Origin.ChannelFlag is EliteDrumsChannelFlag.None)
-                {
-                    if (firstHandGem.Origin.Pad is (int) EliteDrumPad.LeftCrash && secondHandGem.Origin.Pad is (int) EliteDrumPad.RightCrash)
-                    {
-                        firstHandGem.MoonNote.drumPad = MoonNote.DrumPad.Yellow;
-                    }
-                    else if (firstHandGem.Origin.Pad is (int) EliteDrumPad.RightCrash && secondHandGem.Origin.Pad is (int) EliteDrumPad.LeftCrash)
-                    {
-                        secondHandGem.MoonNote.drumPad = MoonNote.DrumPad.Yellow;
-                    }
-                }
-            }
-            else
-            {
-
-                // Two hand gems with equal colors - collision!
-
                 // For tom/cymbal collisions, the tom goes on the left. For tom/tom and cym/cym collisions, preserve the
                 // handedness of the dynamics from the original Elite Drums chord
                 MoonNote.DrumPad newLeftPad;
@@ -373,6 +439,14 @@ namespace YARG.Core.Chart
                 }
                 else
                 {
+                    // Elite uses distinct physical pads even when they share a color.
+                    if (separateCymbals)
+                    {
+                        notes.Add(firstHandGem.MoonNote);
+                        notes.Add(secondHandGem.MoonNote);
+                        return notes;
+                    }
+
                     // This is a tom/cym collision (or vice-versa)
                     // Nudge the tom to the left
                     (var cym, var tom) = firstHandGemIsCymbal ? (firstHandGem, secondHandGem) : (secondHandGem, firstHandGem);

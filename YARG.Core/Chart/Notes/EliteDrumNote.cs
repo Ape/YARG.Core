@@ -7,6 +7,7 @@ namespace YARG.Core.Chart
         private DrumNoteFlags _drumFlags;
         public DrumNoteFlags DrumFlags;
         public int Pad { get; }
+        internal uint AuthoredLength { get; set; }
         private int _padMask;
         public DrumNoteType Dynamics { get; set; }
         public bool IsNeutral => Dynamics == DrumNoteType.Neutral;
@@ -50,6 +51,7 @@ namespace YARG.Core.Chart
         public EliteDrumNote(EliteDrumNote other) : base(other)
         {
             Pad = other.Pad;
+            AuthoredLength = other.AuthoredLength;
             Dynamics = other.Dynamics;
             IsDoubleKick = other.IsDoubleKick;
 

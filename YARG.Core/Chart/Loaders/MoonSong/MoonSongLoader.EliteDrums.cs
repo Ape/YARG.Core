@@ -43,7 +43,10 @@ namespace YARG.Core.Chart
             var isDoubleKick = moonNote.eliteDrumPad is MoonNote.EliteDrumPad.Kick && ((moonNote.flags & MoonNote.Flags.InstrumentPlus) != 0);
 
             double time = _moonSong.TickToTime(moonNote.tick);
-            return new(pad, noteDynamics, hatState, hatPedalType, isFlam, drumFlags, generalFlags, channelFlag, time, moonNote.tick, isDoubleKick);
+            return new(pad, noteDynamics, hatState, hatPedalType, isFlam, drumFlags, generalFlags, channelFlag, time, moonNote.tick, isDoubleKick)
+            {
+                AuthoredLength = moonNote.length
+            };
         }
 
         private void HandleEliteDrumsTextEvent(MoonText text)

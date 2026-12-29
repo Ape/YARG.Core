@@ -18,7 +18,8 @@ namespace YARG.Core.Game
         NoDynamics    = 1 << 8,
         NoVocalPercussion = 1 << 9,
         RangeCompress = 1 << 10,
-        OpensToGreens = 1 << 11
+        OpensToGreens = 1 << 11,
+        IgnoreHiHatState = 1 << 12
     }
 
     public static class ModifierConflicts
@@ -51,6 +52,9 @@ namespace YARG.Core.Game
                     Modifier.RangeCompress |
                     Modifier.OpensToGreens,
 
+                _ when gameMode == GameMode.EliteDrums && instrument != Instrument.ProDrums =>
+                    Modifier.IgnoreHiHatState,
+
                 _ => Modifier.None
             };
 
@@ -80,8 +84,12 @@ namespace YARG.Core.Game
                     Modifier.TapsToHopos,
 
                 GameMode.FourLaneDrums or
-                GameMode.FiveLaneDrums or
+                GameMode.FiveLaneDrums =>
+                    Modifier.NoKicks    |
+                    Modifier.NoDynamics,
+
                 GameMode.EliteDrums =>
+                    Modifier.IgnoreHiHatState |
                     Modifier.NoKicks    |
                     Modifier.NoDynamics,
 

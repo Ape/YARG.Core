@@ -1330,7 +1330,7 @@ namespace MoonscraperChartEditor.Song.IO
                             // Process velocity
                             if (pad == MoonNote.EliteDrumPad.HatPedal)
                             {
-                                ProcessNoteOnEventAsFlagToggle(ref eventProcessParams, MoonNote.Flags.EliteDrums_ForcedClosed, (int) MoonNote.EliteDrumPad.HiHat);
+                                ProcessNoteOnEventAsFlagSet(ref eventProcessParams, difficulty, MoonNote.Flags.EliteDrums_ForcedClosed, (int) MoonNote.EliteDrumPad.HiHat);
 
                                 switch (noteEvent.Velocity)
                                 {

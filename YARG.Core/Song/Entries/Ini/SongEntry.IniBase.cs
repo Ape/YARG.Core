@@ -37,6 +37,8 @@ namespace YARG.Core.Song
 
     internal abstract class IniSubEntry : SongEntry
     {
+        private protected PackageUpgrade? _eliteUpgrade;
+
         public static readonly (string Filename, ChartFormat Format)[] CHART_FILE_TYPES =
         {
             ("notes.mid"  , ChartFormat.Mid),
@@ -157,7 +159,10 @@ namespace YARG.Core.Song
             using var stream = data.ToReferenceStream();
             if (_chartFormat == ChartFormat.Mid || _chartFormat == ChartFormat.Midi)
             {
-                return SongChart.FromMidi(in parseSettings, MidFileLoader.LoadMidiFile(stream));
+                var midi = MidFileLoader.LoadMidiFile(stream);
+                var chart = SongChart.FromMidi(in parseSettings, midi);
+                _eliteUpgrade?.Apply(chart, parseSettings, midi);
+                return chart;
             }
 
             using var reader = new StreamReader(stream);

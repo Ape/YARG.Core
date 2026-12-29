@@ -37,6 +37,7 @@ namespace YARG.Core.IO.Ini
                 { "charter_bass",                         new("charter_bass", ModifierType.String) },
                 { "charter_bass_6f",                      new("charter_bass_6f", ModifierType.String) },
                 { "charter_drums",                        new("charter_drums", ModifierType.String) },
+                { "song_update_key",                     new("song_update_key", ModifierType.String) },
                 { "charter_elite_drums",                  new("charter_elite_drums", ModifierType.String) },
                 { "charter_guitar",                       new("charter_guitar", ModifierType.String) },
                 { "charter_guitar_6f",                    new("charter_guitar_6f", ModifierType.String) },

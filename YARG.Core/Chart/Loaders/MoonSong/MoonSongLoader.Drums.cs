@@ -119,7 +119,12 @@ namespace YARG.Core.Chart
 
         private DrumNote CreateFourLaneDrumNote(MoonNote moonNote, Dictionary<MoonPhrase.Type, MoonPhrase> currentPhrases, List<DrumNote> notes)
         {
-            var pad = GetFourLaneDrumPad(moonNote);
+            return CreateFourLaneDrumNote(moonNote, currentPhrases, GetFourLaneDrumPad(moonNote));
+        }
+
+        private DrumNote CreateFourLaneDrumNote(MoonNote moonNote, Dictionary<MoonPhrase.Type, MoonPhrase> currentPhrases,
+            FourLaneDrumPad pad)
+        {
             var noteType = GetDrumNoteType(moonNote);
 
             var generalFlags = GetGeneralFlags(moonNote, currentPhrases, IsEligibleForDrumTrill);
@@ -393,7 +398,10 @@ namespace YARG.Core.Chart
             return pad;
         }
 
-        private FourLaneDrumPad MoonNoteToFourLane(MoonNote moonNote)
+        private FourLaneDrumPad MoonNoteToFourLane(MoonNote moonNote) =>
+            MapFourLanePad(moonNote, _currentInstrument != Instrument.FourLaneDrums, _mixSetting == DrumsMixSetting.DiscoFlip);
+
+        private static FourLaneDrumPad MapFourLanePad(MoonNote moonNote, bool pro, bool discoFlip)
         {
             var pad = moonNote.drumPad switch
             {
@@ -406,12 +414,12 @@ namespace YARG.Core.Chart
                 _ => throw new ArgumentException($"Invalid Moonscraper drum pad {moonNote.drumPad}!", nameof(moonNote))
             };
 
-            if (_currentInstrument is not Instrument.FourLaneDrums)
+            if (pro)
             {
                 var flags = moonNote.flags;
 
                 // Disco flip
-                if (_mixSetting == DrumsMixSetting.DiscoFlip)
+                if (discoFlip)
                 {
                     if (pad == FourLaneDrumPad.RedDrum)
                     {
@@ -488,6 +496,8 @@ namespace YARG.Core.Chart
             Difficulty difficulty, CreateNoteDelegate<DrumNote> createNote, ProcessTextDelegate? processText = null)
         {
             _mixSetting = DrumsMixSetting.None;
+            _currentInstrument = instrument;
+            _currentDifficulty = difficulty;
             var downchart = _downCharts![difficulty];
 
             var notes = GetNotes(downchart, difficulty, createNote, processText);

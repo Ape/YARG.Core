@@ -383,8 +383,7 @@ namespace YARG.Core.Replays.Analyzer
                 case GameMode.FiveLaneDrums:
                 case GameMode.EliteDrums:
                 {
-                    var notes = _chart.GetDrumsTrack(profile.CurrentInstrument)
-                        .GetDifficulty(profile.CurrentDifficulty).Clone();
+                    var notes = _chart.CreateDrumPlayback(profile.CurrentInstrument, profile.CurrentDifficulty, profile.GameMode);
                     profile.ApplyModifiers(notes, _chart.SyncTrack);
                     // TODO: Implement support for custom RockMeterPresets in replays
                     return manager.Register(
@@ -476,8 +475,7 @@ namespace YARG.Core.Replays.Analyzer
                 case GameMode.EliteDrums:
                 {
                     // Reset the notes
-                    var notes = _chart.GetDrumsTrack(profile.CurrentInstrument)
-                        .GetDifficulty(profile.CurrentDifficulty).Clone();
+                    var notes = _chart.CreateDrumPlayback(profile.CurrentInstrument, profile.CurrentDifficulty, profile.GameMode);
                     notes.SetDrumActivationFlags(profile.StarPowerActivationType);
                     profile.ApplyModifiers(notes, _chart.SyncTrack);
                     foreach (var note in notes.Notes)
@@ -494,7 +492,8 @@ namespace YARG.Core.Replays.Analyzer
                         _chart.SyncTrack,
                         (DrumsEngineParameters) parameters,
                         profile.IsBot,
-                        profile.GameMode is GameMode.EliteDrums);
+                        profile.GameMode is GameMode.EliteDrums,
+                        profile.IsModifierActive(Modifier.IgnoreHiHatState));
                 }
                 case GameMode.ProKeys:
                 {

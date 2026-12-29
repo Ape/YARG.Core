@@ -76,6 +76,8 @@ namespace YARG.Core.Chart
 
         public InstrumentTrack<EliteDrumNote> EliteDrums { get; set; } = new(Instrument.EliteDrums);
 
+        private InstrumentTrack<DrumNote> _eliteProDrums = new(Instrument.ProDrums);
+
         public IEnumerable<InstrumentTrack<DrumNote>> DrumsTracks
         {
             get
@@ -167,7 +169,8 @@ namespace YARG.Core.Chart
             SyncTrack.FinishLoading(GetLastTick());
 
             // Use beatlines to place auto-generated drum activation phrases for charts without manually authored phrases
-            CreateDrumActivationPhrases();
+            CreateDrumActivationPhrases(ProDrums, FiveLaneDrums, FourLaneDrums);
+            PrepareEliteDrums(loader);
             // Add range shift phrases, done here since they are parsed from text events
             CreateRangeShiftPhrases();
             // Add crowd events, done here since they are parsed from text events
@@ -175,6 +178,22 @@ namespace YARG.Core.Chart
 
             PostProcessSections();
             FixDrumPhraseEnds();
+        }
+
+        // Folder upgrades arrive after the base song has finished loading.
+        internal void ApplyEliteUpgrade(ISongLoader loader)
+        {
+            EliteDrums = loader.LoadEliteDrumsTrack(Instrument.EliteDrums);
+            PrepareEliteDrums(loader);
+        }
+
+        private void PrepareEliteDrums(ISongLoader loader)
+        {
+            _eliteProDrums = loader.LoadEliteProDrums(EliteDrums);
+            if (_eliteProDrums.IsEmpty) return;
+
+            CreateDrumActivationPhrases(_eliteProDrums);
+            FixDrumPhraseEnds(_eliteProDrums);
         }
 
         public void Append(SongChart song)
@@ -208,6 +227,12 @@ namespace YARG.Core.Chart
 
             if (!song.SixLaneKeys.IsEmpty)
                 SixLaneKeys = song.SixLaneKeys;
+
+            if (!song.EliteDrums.IsEmpty)
+            {
+                EliteDrums = song.EliteDrums;
+                _eliteProDrums = song._eliteProDrums;
+            }
 
             if (!song.FourLaneDrums.IsEmpty)
                 FourLaneDrums = song.FourLaneDrums;
@@ -282,6 +307,25 @@ namespace YARG.Core.Chart
                 Instrument.SixLaneKeys => SixLaneKeys,
                 _ => throw new ArgumentException($"Instrument {instrument} is not a 6-fret guitar instrument!")
             };
+        }
+
+        // Gameplay and replay analysis must select the same source before applying modifiers.
+        public InstrumentDifficulty<DrumNote> CreateDrumPlayback(Instrument instrument, Difficulty difficulty, GameMode mode)
+        {
+            if (mode != GameMode.EliteDrums || instrument != Instrument.ProDrums ||
+                !_eliteProDrums.TryGetDifficulty(difficulty, out var generated) || generated.Notes.Count == 0)
+                return GetDrumsTrack(instrument).GetDifficulty(difficulty).Clone();
+
+            var result = generated.Clone();
+            var source = EliteDrums.GetDifficulty(difficulty);
+            var intervals = EliteHiHatSustain.Generate(source, SyncTrack).ToDictionary(s => s.StartTick);
+            foreach (var chord in result.Notes)
+            {
+                if (!intervals.TryGetValue(chord.Tick, out var interval)) continue;
+                foreach (var note in chord.AllNotes)
+                    if (note.OpenHiHat == true) note.HiHatSustain = interval;
+            }
+            return result;
         }
 
         public InstrumentTrack<DrumNote> GetDrumsTrack(Instrument instrument)

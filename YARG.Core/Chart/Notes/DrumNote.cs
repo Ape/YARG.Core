@@ -7,12 +7,14 @@ namespace YARG.Core.Chart
         private DrumNoteFlags _drumFlags;
         public DrumNoteFlags DrumFlags;
 
-        public int Pad { get; }
+        public int Pad { get; private set; }
+        public bool? OpenHiHat { get; internal set; }
+        public EliteHiHatSustain? HiHatSustain { get; internal set; }
 
         public bool IsDoubleKick { get; }
 
         public DrumNoteType Type { get; set; }
-        public DrumStem Stem { get; }
+        public DrumStem Stem { get; private set; }
 
         private int _padMask;
 
@@ -63,6 +65,8 @@ namespace YARG.Core.Chart
         public DrumNote(DrumNote other) : base(other)
         {
             Pad = other.Pad;
+            OpenHiHat = other.OpenHiHat;
+            HiHatSustain = other.HiHatSustain;
             Type = other.Type;
             IsDoubleKick = other.IsDoubleKick;
             Stem = other.Stem;

@@ -47,6 +47,8 @@ namespace YARG.Core.Song
                 stream.Write(_directoryLastWrite.ToBinary(), Endianness.Little);
             }
             base.Serialize(stream, node);
+            stream.Write(_eliteUpgrade != null);
+            _eliteUpgrade?.Serialize(stream);
         }
 
         public override StemMixer? LoadAudio(float speed, double volume, bool enableCensoring, params SongStem[] ignoreStems)
@@ -402,7 +404,7 @@ namespace YARG.Core.Song
         /// CacheHandler.ScanUltraStarCharts). This entry's LeadVocals and metadata still come
         /// from <paramref name="chartInfo"/>, but HarmonyVocals comes from the duet.</param>
         public static ScanExpected<UnpackedIniEntry> ProcessNewEntry(string directory, FileInfo chartInfo, ChartFormat format, FileInfo? iniFile, string defaultPlaylist, FileCollection collection,
-            UltraStarChartFile? ultraStarChart = null, UltraStarChartFile? duetChart = null)
+            UltraStarChartFile? ultraStarChart = null, UltraStarChartFile? duetChart = null, IReadOnlyList<UpgradeSource>? sources = null)
         {
             IniModifierCollection iniModifiers;
             DateTime? iniLastWrite = default;
@@ -431,8 +433,49 @@ namespace YARG.Core.Song
             using var ownedFile = ultraStarChart == null ? FixedArray.LoadFile(chartInfo.FullName) : null;
             var file = ultraStarChart?.Data ?? ownedFile!;
 
+            iniModifiers.Extract("song_update_key", out string key);
             var result = ScanChart(entry, file, iniModifiers, collection, ultraStarChart?.Header, duetChart);
+            if (result == ScanResult.Success && sources is { Count: > 0 } && format is ChartFormat.Mid or ChartFormat.Midi)
+            {
+                try { entry.ApplyUpgrade(file, key?.Trim() ?? "", sources); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    YargLogger.LogException(ex, $"Skipping drum upgrade for {directory}");
+                }
+            }
             return result == ScanResult.Success ? entry : new ScanUnexpected(result);
+        }
+
+        private void ApplyUpgrade(FixedArray<byte> file, string key, IReadOnlyList<UpgradeSource> sources)
+        {
+            var fingerprint = Supplements.FolderDrumFingerprint.Capture(file, key);
+            if (fingerprint == null) return;
+            foreach (var source in sources)
+            {
+                var index = source.Index;
+                var node = index.Resolve(fingerprint);
+                if (node == null) continue;
+                var asset = index.Asset(node);
+                var bytes = index.Package.ReadAsset(asset.Path);
+                using var data = FixedArray<byte>.Alloc(bytes.Length);
+                bytes.AsSpan().CopyTo(data.Span);
+                var midi = YARGMidiFile.Load(data);
+                if (midi.Format != 1 || midi.Resolution != fingerprint.Resolution) continue;
+                DifficultyMask elite = DifficultyMask.None;
+                while (midi.GetNextTrack(out ushort number, out var track))
+                {
+                    if (!track.FindTrackName(out var name)) return;
+                    if (name.GetString(System.Text.Encoding.ASCII) != "PART ELITE_DRUMS") continue;
+                    if (number == 1 || elite != DifficultyMask.None) return;
+                    elite = Midi_EliteDrums_Preparser.Parse(track).eliteDrumsDifficulties;
+                }
+                if (elite == DifficultyMask.None) continue;
+
+                _eliteUpgrade = new PackageUpgrade(index.Path, asset.Path, asset.Sha256);
+                _hash = HashWrapper.Hash(System.Text.Encoding.ASCII.GetBytes($"folder-elite-v1/{_hash}/{asset.Sha256}"));
+                _parts.EliteDrums.Difficulties = elite;
+                return;
+            }
         }
 
         public static UnpackedIniEntry? TryDeserialize(string baseDirectory, ref FixedArrayStream stream, CacheReadStrings strings)
@@ -469,6 +512,8 @@ namespace YARG.Core.Song
 
             var entry = new UnpackedIniEntry(directory, in chartLastWrite, in iniLastWrite, chart.Format, chartFileName, in ultraStar);
             entry.Deserialize(ref stream, strings);
+            if (stream.ReadBoolean())
+                entry._eliteUpgrade = new PackageUpgrade(stream.ReadString(), stream.ReadString(), stream.ReadString());
             return entry;
         }
 
@@ -484,6 +529,8 @@ namespace YARG.Core.Song
 
             var entry = new UnpackedIniEntry(directory, in chartLastWrite, in iniLastWrite, chart.Format, chartFileName, in ultraStar);
             entry.Deserialize(ref stream, strings);
+            if (stream.ReadBoolean())
+                entry._eliteUpgrade = new PackageUpgrade(stream.ReadString(), stream.ReadString(), stream.ReadString());
             return entry;
         }
     }
